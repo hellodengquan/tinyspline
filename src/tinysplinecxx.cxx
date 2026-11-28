@@ -1224,6 +1224,20 @@ tinyspline::BSpline::subSpline(real knot0, real knot1) const
 	return BSpline(data);
 }
 
+tinyspline::BSpline
+tinyspline::BSpline::normalizedSubSpline(real knot0, real knot1) const
+{
+	tsBSpline data = ts_bspline_init();
+	tsStatus status;
+	if (ts_bspline_normalized_sub_spline(&m_spline,
+	                                     knot0,
+	                                     knot1,
+	                                     &data,
+	                                     &status))
+		throw std::runtime_error(status.message);
+	return BSpline(data);
+}
+
 tinyspline::std_real_vector_out
 tinyspline::BSpline::uniformKnotSeq(size_t num) const
 {

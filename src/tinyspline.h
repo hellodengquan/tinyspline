@@ -2078,6 +2078,70 @@ ts_bspline_sub_spline(const tsBSpline *spline,
                       tsStatus *status);
 
 /**
+ * Extracts a \e normalized and \e directed sub-spline from \p spline with
+ * respect to the domain <tt>[knot0, knot1]</tt>. In contrast to
+ * ::ts_bspline_sub_spline, the domain of the resulting sub-spline is always
+ * <tt>[0, 1]</tt> and the parameterization follows the direction from \p knot0
+ * to \p knot1.
+ *
+ * The extracted sub-spline \c C is defined as
+ *
+ *     C(t) = S(knot0 + t * (knot1 - knot0)),  t in [0, 1],
+ *
+ * where \c S denotes \p spline. In particular:
+ *
+ * \li <tt>C(0) = S(knot0)</tt> and <tt>C(1) = S(knot1)</tt>, that is, \c C
+ *     starts at \p knot0 and ends at \p knot1 (the tool travels from the
+ *     selected start to the selected end).
+ * \li The parameter ratio along \c C corresponds to the arc parameter of \p
+ *     spline on <tt>[knot0, knot1]</tt>: the proportion of the domain
+ *     <tt>[0, 1]</tt> traversed by \c C equals the proportion of the domain
+ *     <tt>[knot0, knot1]</tt> traversed by \c S. Interior knots (and thus
+ *     seams and sharp corners) of \p spline are mapped to the same relative
+ *     position and keep their multiplicity.
+ * \li The derivatives of \c C transform with the signed interval length
+ *     <tt>d = knot1 - knot0</tt>:
+ *
+ *         C'(t) = d * S'(knot0 + t * d)
+ *         C''(t) = d^2 * S''(knot0 + t * d)
+ *
+ *     That is, if \p knot0 is greater than \p knot1, the curve is traversed
+ *     backwards and its first derivative points in the direction of travel
+ *     (opposite to \c S'), while the second derivative is scaled by the
+ *     (positive) squared length.
+ *
+ * The knots \p knot0 and \p knot1 must lie within the domain of \p spline and
+ * must not be equal according to ::ts_knots_equal. Either bound may be the
+ * greater one. If \p sub equals \p spline, the latter is replaced by the
+ * sub-spline; the source data is not needed after this function returns.
+ *
+ * @param[in] spline
+ * 	The spline to query.
+ * @param[in] knot0
+ * 	The knot at which the extracted sub-spline starts (i.e., \c t = 0).
+ * @param[in] knot1
+ * 	The knot at which the extracted sub-spline ends (i.e., \c t = 1).
+ * @param[out] sub
+ * 	The queried, normalized sub-spline with domain <tt>[0, 1]</tt>.
+ * @param[out] status
+ * 	The status of this function. May be NULL.
+ * @return TS_SUCCESS
+ * 	On success.
+ * @return TS_U_UNDEFINED
+ * 	If \p spline is not defined at \p knot0 or \p knot1.
+ * @return TS_NO_RESULT
+ * 	If \p knot0 and \p knot1 are equal according to ::ts_knots_equal.
+ * @return TS_MALLOC
+ * 	If memory allocation failed.
+ */
+tsError TINYSPLINE_API
+ts_bspline_normalized_sub_spline(const tsBSpline *spline,
+                                 tsReal knot0,
+                                 tsReal knot1,
+                                 tsBSpline *sub,
+                                 tsStatus *status);
+
+/**
  * Generates a sequence of \p num knots with uniform distribution. \e Uniform
  * means that consecutive knots in \p knots have the same distance.
  *

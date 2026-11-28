@@ -1872,6 +1872,114 @@ ts_bspline_sub_spline(const tsBSpline *spline,
 	TS_END_TRY_RETURN(err)
 }
 
+tsError
+ts_bspline_normalized_sub_spline(const tsBSpline *spline,
+                                 tsReal knot0,
+                                 tsReal knot1,
+                                 tsBSpline *sub,
+                                 tsStatus *status)
+{
+	const size_t dim = ts_bspline_dimension(spline);
+	int reverse; /* mirror `worker' (if `knot0 > knot1`)? */
+	tsReal lo, hi; /* domain of the forward sub-spline */
+	tsReal min, max; /* domain of `worker' */
+	tsReal *tmp = NULL; /* a buffer to reverse control points */
+	tsReal *ctrlp, *knots; /* control points and knots of `worker' */
+	size_t num_ctrlp, num_knots; /* size of `ctrlp' and `knots' */
+	size_t i; /* for various needs */
+	tsBSpline worker; /* stores the forward sub-spline */
+	tsError err; /* for local try-catch block */
+
+	/* Make sure that `worker` points to `NULL'. This allows us to call
+	 * `ts_bspline_free` in `TS_CATCH` without further checks. */
+	ts_int_bspline_init(&worker);
+	INIT_OUT_BSPLINE(spline, sub)
+
+	/* Determine the direction of travel. If `knot0` and `knot1` are equal
+	 * (according to `ts_knots_equal`), `ts_bspline_sub_spline` below
+	 * reports `TS_NO_RESULT`. */
+	reverse = knot0 > knot1;
+	lo = reverse ? knot1 : knot0;
+	hi = reverse ? knot0 : knot1;
+
+	TS_TRY(try, err, status)
+		/* Extract the forward sub-spline on [lo, hi]. Note that we
+		 * deliberately do not use the 'reverse mode' of
+		 * `ts_bspline_sub_spline`: it reverses the control points but
+		 * keeps the knot vector as-is, which only yields the correct
+		 * geometry for knot vectors that are symmetric about the
+		 * midpoint of the domain. Instead, we mirror the normalized
+		 * spline below, which is correct for arbitrary (in
+		 * particular non-uniform) knot vectors. */
+		TS_CALL(try, err, ts_bspline_sub_spline(
+		        spline, lo, hi, &worker, status))
+
+		/* Normalize the parameterization to [0, 1]. Because the
+		 * mapping u -> (u - min) / (max - min) is strictly monotonic
+		 * and positive, it preserves the order and multiplicity of
+		 * the knots (and thus seams and sharp corners). The
+		 * derivatives scale with (max - min) and (max - min)^2,
+		 * respectively. */
+		ts_bspline_domain(&worker, &min, &max);
+		num_knots = ts_bspline_num_knots(&worker);
+		knots = ts_int_bspline_access_knots(&worker);
+		for (i = 0; i < num_knots; i++) {
+			knots[i] -= min;
+			knots[i] /= (max - min);
+		}
+
+		if (reverse) {
+			/* Mirror the normalized spline about t = 0.5 so
+			 * that the curve runs from `knot0` (t = 0) to
+			 * `knot1` (t = 1). Mirroring both the knots and the
+			 * control points yields C(t) = F(1 - t) for the
+			 * forward normalized spline F, that is, the first
+			 * derivative points in the direction of travel and
+			 * the second derivative is unaffected in sign. */
+			ctrlp = ts_int_bspline_access_ctrlp(&worker);
+			num_ctrlp = ts_bspline_num_control_points(&worker);
+
+			tmp = (tsReal *) malloc(dim * sizeof(tsReal));
+			if (!tmp) {
+				TS_THROW_0(try, err, status, TS_MALLOC,
+				           "out of memory")
+			}
+
+			/* Reverse and mirror the knots. */
+			for (i = 0; i < num_knots / 2; i++) {
+				tsReal fst = knots[i];
+				tsReal lst = knots[num_knots-1 - i];
+				knots[i] = 1 - lst;
+				knots[num_knots-1 - i] = 1 - fst;
+			}
+			if (num_knots % 2 == 1)
+				knots[num_knots / 2] =
+					1 - knots[num_knots / 2];
+
+			/* Reverse the control points. */
+			for (i = 0; i < num_ctrlp / 2; i++) {
+				memcpy(tmp,
+				       ctrlp + i * dim,
+				       dim * sizeof(tsReal));
+				memmove(ctrlp + i * dim,
+				        ctrlp + (num_ctrlp-1 - i) * dim,
+				        dim * sizeof(tsReal));
+				memcpy(ctrlp + (num_ctrlp-1 - i) * dim,
+				       tmp,
+				       dim * sizeof(tsReal));
+			}
+		}
+
+		/* Move `worker' to output parameter. */
+		if (spline == sub) ts_bspline_free(sub);
+		ts_bspline_move(&worker, sub);
+	TS_CATCH(err)
+		ts_bspline_free(&worker);
+	TS_FINALLY
+		if (tmp) free(tmp);
+	TS_END_TRY_RETURN(err)
+}
+
 void
 ts_bspline_uniform_knot_seq(const tsBSpline *spline,
                             size_t num,
