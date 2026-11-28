@@ -1479,6 +1479,285 @@ ts_bspline_bisect(const tsBSpline *spline,
 	TS_END_TRY_RETURN(err)
 }
 
+/**
+ * Maximum recursion depth of ::ts_int_bspline_intersect_rec. With a
+ * relative parameter tolerance of 1e-9, about 30 subdivision levels are
+ * required; 64 leaves plenty of headroom (and bounds the stack usage for
+ * degenerate inputs).
+ */
+#define TS_INT_INTERSECT_MAX_DEPTH 64
+
+/**
+ * A parameter interval [a, b] in which a spline is within epsilon of the
+ * hyperplane that is to be intersected. Intervals are collected in
+ * ascending order; overlapping or touching intervals are merged. `flat' is
+ * 1 if the interval contains an entire bezier segment that lies on the
+ * hyperplane (i.e., the spline "walks along" the hyperplane), in which case
+ * the interval is reported as a parameter range rather than a single
+ * parameter value.
+ */
+typedef struct {
+	tsReal a;
+	tsReal b;
+	int flat;
+} ts_int_intersect_interval;
+
+typedef struct {
+	ts_int_intersect_interval *items;
+	size_t num;
+	size_t cap;
+	tsReal merge_tol;
+} ts_int_intersect_intervals;
+
+static void
+ts_int_intersect_intervals_init(ts_int_intersect_intervals *ivs,
+                                tsReal merge_tol)
+{
+	ivs->items = NULL;
+	ivs->num = 0;
+	ivs->cap = 0;
+	ivs->merge_tol = merge_tol;
+}
+
+static void
+ts_int_intersect_intervals_free(ts_int_intersect_intervals *ivs)
+{
+	if (ivs->items)
+		free(ivs->items);
+	ivs->items = NULL;
+	ivs->num = ivs->cap = 0;
+}
+
+static tsError
+ts_int_intersect_intervals_push(ts_int_intersect_intervals *ivs,
+                                tsReal a,
+                                tsReal b,
+                                int flat,
+                                tsStatus *status)
+{
+	ts_int_intersect_interval *last, *items;
+	size_t cap;
+	/* Intervals are processed in ascending order. Hence, only the last
+	 * interval stored in `ivs' may overlap or touch [a, b]. Merging
+	 * touching intervals ensures, among other things, that an
+	 * intersection located at a knot shared by two adjacent bezier
+	 * segments is reported only once. */
+	if (ivs->num > 0) {
+		last = ivs->items + ivs->num - 1;
+		if (a - last->b <= ivs->merge_tol) {
+			if (b > last->b)
+				last->b = b;
+			last->flat = last->flat || flat;
+			TS_RETURN_SUCCESS(status)
+		}
+	}
+	if (ivs->num >= ivs->cap) {
+		cap = ivs->cap == 0 ? 16 : ivs->cap * 2;
+		items = (ts_int_intersect_interval *) realloc(
+		        ivs->items, cap * sizeof(ts_int_intersect_interval));
+		if (!items)
+			TS_RETURN_0(status, TS_MALLOC, "out of memory")
+		ivs->items = items;
+		ivs->cap = cap;
+	}
+	ivs->items[ivs->num].a = a;
+	ivs->items[ivs->num].b = b;
+	ivs->items[ivs->num].flat = flat;
+	ivs->num++;
+	TS_RETURN_SUCCESS(status)
+}
+
+/**
+ * Recursively subdivides the bezier curve whose (one-dimensional) control
+ * values are given by `c' (component `index' of the control points of a
+ * bezier segment minus `value'; `deg + 1' values) and collects the
+ * parameter intervals in which the curve is within `eps' of 0. By the
+ * convex hull property, the curve is bounded by the minimum and maximum of
+ * `c', which allows to prune intervals that cannot contain an intersection
+ * and to accept intervals that lie entirely within the epsilon band.
+ * `pool' provides scratch memory of `3 * (deg + 1)' values per recursion
+ * level (indexed by `depth').
+ */
+static tsError
+ts_int_bspline_intersect_rec(const tsReal *c,
+                             size_t deg,
+                             tsReal u0,
+                             tsReal u1,
+                             tsReal eps,
+                             tsReal u_tol,
+                             tsReal *pool,
+                             size_t depth,
+                             ts_int_intersect_intervals *ivs,
+                             tsStatus *status)
+{
+	const size_t order = deg + 1;
+	tsReal *tmp = pool;             /* order values */
+	tsReal *L = pool + order;       /* order values */
+	tsReal *R = pool + 2 * order;   /* order values */
+	tsReal cmin, cmax, um;
+	size_t j, k;
+	tsError err;
+
+	cmin = cmax = c[0];
+	for (j = 1; j < order; j++) {
+		if (c[j] < cmin) cmin = c[j];
+		if (c[j] > cmax) cmax = c[j];
+	}
+	/* The curve does not come closer than `eps' to the hyperplane. */
+	if (cmin > eps || cmax < -eps)
+		TS_RETURN_SUCCESS(status)
+	/* The curve lies entirely within the epsilon band (convex hull
+	 * property), or the interval became too small to be subdivided any
+	 * further. In either case, [u0, u1] is part of an intersection. */
+	if ((cmin >= -eps && cmax <= eps) ||
+	    (u1 - u0) <= u_tol || depth >= TS_INT_INTERSECT_MAX_DEPTH) {
+		TS_CALL_ROE(err, ts_int_intersect_intervals_push(
+		        ivs, u0, u1, 0, status))
+		TS_RETURN_SUCCESS(status)
+	}
+	/* Split the control values at um with de Casteljau's algorithm
+	 * (t = 0.5) and recurse into both halves (left half first so that
+	 * intervals are collected in ascending order). */
+	um = (tsReal) ((u0 + u1) / 2.0);
+	memcpy(tmp, c, order * sizeof(tsReal));
+	for (k = 0; k < order; k++) {
+		L[k] = tmp[0];
+		R[deg - k] = tmp[deg - k];
+		for (j = 0; j + 1 < order - k; j++)
+			tmp[j] = (tsReal) ((tmp[j] + tmp[j+1]) / 2.0);
+	}
+	TS_CALL_ROE(err, ts_int_bspline_intersect_rec(
+	        L, deg, u0, um, eps, u_tol, pool + 3 * order, depth + 1,
+	        ivs, status))
+	TS_CALL_ROE(err, ts_int_bspline_intersect_rec(
+	        R, deg, um, u1, eps, u_tol, pool + 3 * order, depth + 1,
+	        ivs, status))
+	TS_RETURN_SUCCESS(status)
+}
+
+tsError
+ts_bspline_intersect(const tsBSpline *spline,
+                     size_t index,
+                     tsReal value,
+                     tsReal epsilon,
+                     tsReal **knots,
+                     size_t *num,
+                     tsStatus *status)
+{
+	const size_t dim = ts_bspline_dimension(spline);
+	const size_t deg = ts_bspline_degree(spline);
+	const size_t order = ts_bspline_order(spline);
+	const tsReal eps = (tsReal) fabs(epsilon);
+	tsBSpline beziers = ts_bspline_init();
+	tsReal *ctrlp, *bknots;
+	tsReal *c = NULL, *pool = NULL;
+	tsReal u0, u1, u_tol, dom_min, dom_max, cmin, cmax;
+	ts_int_intersect_intervals ivs;
+	size_t num_bez, i, j;
+	tsError err;
+
+	*knots = NULL;
+	*num = 0;
+
+	if (dim <= index) {
+		TS_RETURN_2(status, TS_INDEX_ERROR,
+		            "dimension (%lu) <= index (%lu)",
+		            (unsigned long) dim,
+		            (unsigned long) index)
+	}
+
+	ts_bspline_domain(spline, &dom_min, &dom_max);
+	u_tol = (dom_max - dom_min) * (tsReal) 1e-9;
+	ts_int_intersect_intervals_init(&ivs, u_tol);
+
+	TS_TRY(try, err, status)
+		/* Decompose `spline' into bezier segments. Within each
+		 * segment, component `index' is a polynomial in Bernstein
+		 * form whose graph is bounded by its control values. */
+		TS_CALL(try, err, ts_bspline_to_beziers(
+		        spline, &beziers, status))
+		ctrlp = ts_int_bspline_access_ctrlp(&beziers);
+		bknots = ts_int_bspline_access_knots(&beziers);
+		num_bez = ts_bspline_num_control_points(&beziers) / order;
+
+		c = (tsReal *) malloc(order * sizeof(tsReal));
+		pool = (tsReal *) malloc(3 * order *
+		                         TS_INT_INTERSECT_MAX_DEPTH *
+		                         sizeof(tsReal));
+		if (!c || !pool) {
+			TS_THROW_0(try, err, status, TS_MALLOC,
+			           "out of memory")
+		}
+
+		for (i = 0; i < num_bez; i++) {
+			u0 = bknots[i * order];
+			u1 = bknots[(i + 1) * order];
+			if (u1 <= u0)
+				continue;
+			cmin = cmax = (tsReal) 0.0;
+			for (j = 0; j < order; j++) {
+				c[j] = ctrlp[(i * order + j) * dim + index]
+				       - value;
+				if (j == 0 || c[j] < cmin) cmin = c[j];
+				if (j == 0 || c[j] > cmax) cmax = c[j];
+			}
+			/* The segment does not come closer than `eps' to
+			 * the hyperplane. */
+			if (cmin > eps || cmax < -eps)
+				continue;
+			/* The entire segment lies on the hyperplane (within
+			 * `eps'): the spline "walks along" the hyperplane.
+			 * Record the parameter range of this section. */
+			if (cmin >= -eps && cmax <= eps) {
+				TS_CALL(try, err,
+				        ts_int_intersect_intervals_push(
+				                &ivs, u0, u1, 1, status))
+				continue;
+			}
+			TS_CALL(try, err, ts_int_bspline_intersect_rec(
+			        c, deg, u0, u1, eps, u_tol, pool, 0,
+			        &ivs, status))
+		}
+
+		if (ivs.num > 0) {
+			*knots = (tsReal *) malloc(2 * ivs.num *
+			                           sizeof(tsReal));
+			if (!*knots) {
+				TS_THROW_0(try, err, status, TS_MALLOC,
+				           "out of memory")
+			}
+			for (i = 0; i < ivs.num; i++) {
+				if (ivs.items[i].flat) {
+					/* A section along the hyperplane:
+					 * report its parameter range. */
+					(*knots)[2*i]   = ivs.items[i].a;
+					(*knots)[2*i+1] = ivs.items[i].b;
+				} else {
+					/* An isolated contact: report a
+					 * single parameter value. */
+					u0 = (tsReal) ((ivs.items[i].a +
+					                ivs.items[i].b) / 2.0);
+					(*knots)[2*i]   = u0;
+					(*knots)[2*i+1] = u0;
+				}
+			}
+			*num = ivs.num;
+		}
+	TS_CATCH(err)
+		if (*knots)
+			free(*knots);
+		*knots = NULL;
+		*num = 0;
+	TS_FINALLY
+		ts_bspline_free(&beziers);
+		if (c)
+			free(c);
+		if (pool)
+			free(pool);
+		ts_int_intersect_intervals_free(&ivs);
+	TS_END_TRY_RETURN(err)
+}
+
 void ts_bspline_domain(const tsBSpline *spline,
                        tsReal *min,
                        tsReal *max)

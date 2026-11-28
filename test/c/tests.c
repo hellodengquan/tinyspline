@@ -12,6 +12,7 @@ CuSuite* get_to_beziers_suite();
 CuSuite* get_interpolation_suite();
 CuSuite* get_derive_suite();
 CuSuite* get_bisect_suite();
+CuSuite* get_intersect_suite();
 CuSuite* get_save_load_suite();
 CuSuite* get_elevate_degree_suite();
 CuSuite* get_align_suite();
@@ -41,6 +42,7 @@ int main()
 	CuSuiteAddSuite(suite, get_interpolation_suite());
 	CuSuiteAddSuite(suite, get_derive_suite());
 	CuSuiteAddSuite(suite, get_bisect_suite());
+	CuSuiteAddSuite(suite, get_intersect_suite());
 	CuSuiteAddSuite(suite, get_save_load_suite());
 	CuSuiteAddSuite(suite, get_elevate_degree_suite());
 	CuSuiteAddSuite(suite, get_align_suite());

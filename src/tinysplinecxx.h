@@ -629,6 +629,9 @@ public:
 	                 size_t index = 0,
 	                 bool ascending = true,
 	                 size_t maxIter = 50) const;
+	std_real_vector_out intersect(size_t index,
+	                              real value,
+	                              real epsilon = TS_POINT_EPSILON) const;
 	Domain domain() const;
 	bool isClosed(real epsilon = TS_POINT_EPSILON) const;
 	FrameSeq computeRMF(std_real_vector_in knots,
@@ -933,6 +936,7 @@ EMSCRIPTEN_BINDINGS(tinyspline) {
 			(&BSpline::sample1))
 	        .function("sample", &BSpline::sample)
 	        .function("bisect", &BSpline::bisect)
+	        .function("intersect", &BSpline::intersect)
 	        .function("isClosed", &BSpline::isClosed)
 
 		/* Serialization */

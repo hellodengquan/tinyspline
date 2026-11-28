@@ -1166,6 +1166,30 @@ tinyspline::BSpline::bisect(real value,
 	return DeBoorNet(net);
 }
 
+tinyspline::std_real_vector_out
+tinyspline::BSpline::intersect(size_t index,
+                               real value,
+                               real epsilon) const
+{
+	tinyspline::real *knots;
+	size_t num;
+	tsStatus status;
+	if (ts_bspline_intersect(&m_spline,
+	                         index,
+	                         value,
+	                         epsilon,
+	                         &knots,
+	                         &num,
+	                         &status)) {
+		throw std::runtime_error(status.message);
+	}
+	real *first = knots;
+	real *last = first + 2 * num;
+	std_real_vector_init(vec)(first, last);
+	std::free(knots);
+	return vec;
+}
+
 tinyspline::Domain
 tinyspline::BSpline::domain() const
 {

@@ -1883,6 +1883,71 @@ ts_bspline_bisect(const tsBSpline *spline,
                   tsStatus *status);
 
 /**
+ * Finds all intersections of \p spline with the hyperplane that is defined by
+ * component \p index and \p value, that is, all parameter values u with:
+ *
+ *     |spline(u)[index] - value| <= fabs(epsilon)
+ *
+ * In contrast to ::ts_bspline_bisect, the control points of \p spline do not
+ * need to be sorted at component \p index; non-monotonic curves are handled
+ * correctly. The resultant parameter values are sorted in ascending order
+ * (with respect to the parameter of \p spline).
+ *
+ * The intersections are returned as a sequence of parameter intervals: \p
+ * knots contains exactly \code 2 * (*num) \endcode values where the i-th
+ * intersection is the interval \code [knots[2*i], knots[2*i+1]] \endcode
+ * (with \code knots[2*i] <= knots[2*i+1] \endcode). An isolated contact
+ * (e.g., a transversal crossing or a tangential touch) yields a degenerated
+ * interval, that is, \code knots[2*i] == knots[2*i+1] \endcode. If \p spline
+ * runs along the hyperplane for a while (i.e., an entire bezier segment of
+ * \p spline lies within \p epsilon of the hyperplane), the interval
+ * describes the parameter range of this section. Intersections that are
+ * located at a knot which is shared by two adjacent bezier segments (i.e.,
+ * both sides pass through the same knot) are reported only once, preserving
+ * the actual number of intersections.
+ *
+ * \p epsilon is interpreted in coordinate space (not in parameter space):
+ * for every returned parameter value u, the distance of the corresponding
+ * point on \p spline to the hyperplane is less than or equal to \p epsilon
+ * (evaluated at component \p index). For the sake of fail-safeness, the
+ * absolute value of \p epsilon is used (via fabs).
+ *
+ * If \p spline does not intersect the hyperplane, \p knots is set to NULL
+ * and \p num is set to 0 (this is not an error).
+ *
+ * @param[in] spline
+ * 	The spline to query.
+ * @param[in] index
+ * 	The component (dimension) to intersect.
+ * @param[in] value
+ * 	The value of component \p index defining the hyperplane.
+ * @param[in] epsilon
+ * 	The maximum distance (inclusive) of a resultant point on \p spline to
+ * 	the hyperplane.
+ * @param[out] knots
+ * 	The resultant parameter intervals (2 * (*num) values). Must be freed
+ * 	with free() if not NULL.
+ * @param[out] num
+ * 	The number of resultant intervals.
+ * @param[out] status
+ * 	The status of this function. May be NULL.
+ * @return TS_SUCCESS
+ * 	On success (also if there is no intersection).
+ * @return TS_INDEX_ERROR
+ * 	If the dimension of the control points of \p spline <= \p index.
+ * @return TS_MALLOC
+ * 	If allocating memory failed.
+ */
+tsError TINYSPLINE_API
+ts_bspline_intersect(const tsBSpline *spline,
+                     size_t index,
+                     tsReal value,
+                     tsReal epsilon,
+                     tsReal **knots,
+                     size_t *num,
+                     tsStatus *status);
+
+/**
  * Returns the domain of \p spline.
  *
  * @param[in] spline
